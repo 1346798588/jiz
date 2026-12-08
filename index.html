@@ -157,9 +157,13 @@
   }
   .month-btn:active{background:rgba(255,255,255,.3);transform:scale(.95)}
   .month-pill{
-    font-size:13px;font-weight:600;letter-spacing:.02em;padding:7px 14px;border-radius:999px;
-    background:rgba(255,255,255,.12);white-space:nowrap;
+    position:relative;display:inline-flex;align-items:center;gap:5px;
+    font-size:13px;font-weight:600;letter-spacing:.02em;padding:7px 13px;border-radius:999px;
+    background:rgba(255,255,255,.12);color:#fff;white-space:nowrap;
+    transition:background .16s ease;
   }
+  .month-pill:active{background:rgba(255,255,255,.22)}
+  .pill-caret{font-style:normal;font-size:9px;line-height:1;opacity:.72;transform:translateY(1px)}
 
   .labelrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:17px 0 0}
   .hero-label{margin:0;font-size:12px;letter-spacing:.06em;color:rgba(255,255,255,.76)}
@@ -403,6 +407,57 @@
     font-size:14px;font-weight:600;color:var(--danger);background:var(--danger-soft);
   }
 
+  /* ---------- 月份选择面板 ---------- */
+  .year-bar{display:flex;align-items:center;justify-content:center;gap:14px;margin:0 0 14px}
+  .year-bar strong{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;min-width:66px;text-align:center}
+  .year-btn{
+    width:34px;height:34px;border-radius:11px;display:grid;place-items:center;
+    background:var(--surface-2);color:var(--ink-2);font-size:17px;line-height:1;
+    transition:background .16s ease,transform .16s ease;
+  }
+  .year-btn:active{transform:scale(.94)}
+  .month-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .month-cell{
+    height:50px;border:1px solid var(--line);border-radius:13px;background:var(--surface);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    font-size:13px;font-weight:600;color:var(--ink-2);font-variant-numeric:tabular-nums;
+    transition:background .14s ease,color .14s ease,border-color .14s ease,transform .12s ease;
+  }
+  .month-cell:active{transform:scale(.97)}
+  .month-cell.active{
+    background:var(--brand-soft);color:var(--brand-ink);border-color:transparent;font-weight:700;
+    box-shadow:inset 0 0 0 1.5px rgba(91,91,240,.42);
+  }
+  .mdot{width:4px;height:4px;border-radius:50%;background:var(--brand);opacity:.5}
+  .mdot.off{opacity:0}
+  .month-cell.active .mdot{background:currentColor;opacity:.85}
+  .sheet-secondary{
+    width:100%;height:46px;margin-top:14px;border-radius:13px;
+    background:var(--surface-2);border:1px solid var(--line);
+    color:var(--ink-2);font-size:14px;font-weight:600;
+    transition:transform .12s ease,background .14s ease;
+  }
+  .sheet-secondary:active{transform:scale(.99)}
+
+  /* ---------- 明细搜索 ---------- */
+  .head-tools{display:flex;align-items:center;gap:8px}
+  .icon-btn{
+    width:30px;height:30px;border-radius:10px;display:grid;place-items:center;
+    background:var(--surface);border:1px solid var(--line);color:var(--muted);
+    transition:background .16s ease,color .16s ease,border-color .16s ease;
+  }
+  .icon-btn.active{background:var(--brand-soft);border-color:transparent;color:var(--brand-ink)}
+  .search-row{display:flex;align-items:center;gap:6px;margin:0 0 10px}
+  .search-row input{
+    flex:1;min-width:0;height:42px;padding:0 13px;
+    border:1px solid var(--line);border-radius:12px;background:var(--surface);
+    font-size:15px;outline:none;
+    transition:border-color .16s ease,box-shadow .16s ease;
+  }
+  .search-row input:focus{border-color:#c5c9ff;box-shadow:0 0 0 3px var(--ring)}
+  .search-row input::placeholder{color:var(--faint)}
+  .search-cancel{flex:none;height:42px;padding:0 6px;font-size:13px;font-weight:600;color:var(--muted)}
+
   @keyframes up{from{transform:translateY(28px);opacity:.5}to{transform:none;opacity:1}}
   @keyframes fade{from{opacity:0}to{opacity:1}}
 
@@ -469,7 +524,9 @@
   <section class="hero" aria-label="本月汇总">
     <div class="hero-top">
       <button type="button" class="month-btn" id="prevMonth" aria-label="上个月">‹</button>
-      <span class="month-pill" id="monthLabel"></span>
+      <button type="button" class="month-pill" id="monthBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="选择月份">
+        <span id="monthLabel"></span><i class="pill-caret" aria-hidden="true">▾</i>
+      </button>
       <button type="button" class="month-btn" id="nextMonth" aria-label="下个月">›</button>
     </div>
 
@@ -528,7 +585,19 @@
 
   <div class="section-head">
     <h2>明细</h2>
-    <span class="count-pill" id="count">0 笔</span>
+    <div class="head-tools">
+      <span class="count-pill" id="count">0 笔</span>
+      <button type="button" class="icon-btn" id="searchToggle" aria-label="搜索记录" aria-expanded="false">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <circle cx="8.6" cy="8.6" r="5.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M12.7 12.7 16.8 16.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <div class="search-row" id="searchRow" hidden>
+    <input id="searchInput" type="text" placeholder="搜备注、分类或金额" autocomplete="off" aria-label="搜索记录">
+    <button type="button" class="search-cancel" id="searchCancel">取消</button>
   </div>
   <div class="list" id="list"></div>
 
@@ -554,6 +623,20 @@
   <p class="footnote">数据只保存在这台手机的浏览器里。<br>换手机或清理浏览器前，请先备份 JSON。</p>
 
   <noscript><p class="footnote">需要开启 JavaScript 才能记账。</p></noscript>
+</div>
+
+<div class="sheet-mask" id="monthSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="选择月份">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-head"><h3>选择月份</h3><button type="button" id="monthSheetClose">关闭</button></div>
+    <div class="year-bar">
+      <button type="button" class="year-btn" id="yearPrev" aria-label="上一年">‹</button>
+      <strong id="yearLabel">2026 年</strong>
+      <button type="button" class="year-btn" id="yearNext" aria-label="下一年">›</button>
+    </div>
+    <div class="month-grid" id="monthGrid" role="group" aria-label="月份"></div>
+    <button type="button" class="sheet-secondary" id="monthThis">回到本月</button>
+  </div>
 </div>
 
 <div class="sheet-mask" id="sheet" hidden>
@@ -613,7 +696,7 @@
   };
 
   var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  var state = { month: '', type: 'expense', category: 'food', editingId: null };
+  var state = { month: '', type: 'expense', category: 'food', editingId: null, query: '' };
   var editState = { type: 'expense', category: 'food' };
   var prefs = { type: 'expense', expense: '', income: '' };
   var records = [];
@@ -839,18 +922,41 @@
     }
   }
 
+  function matchRecord(r, q) {
+    if (!q) return true;
+    q = String(q).toLowerCase();
+    var c = catOf(r.type, r.category);
+    if (c.name.toLowerCase().indexOf(q) >= 0) return true;
+    if ((r.type === 'income' ? '收入' : '支出').indexOf(q) >= 0) return true;
+    if ((r.note || '').toLowerCase().indexOf(q) >= 0) return true;
+    var num = q.replace(/[¥￥\s,，]/g, '');
+    if (num && r.amount.toFixed(2).indexOf(num) >= 0) return true;
+    if (r.date.indexOf(q) >= 0) return true;
+    return false;
+  }
+
   function renderList() {
-    var items = records.filter(function (r) { return monthOf(r.date) === state.month; });
+    var q = state.query;
+    $('insightsCard').hidden = !!q;
+    var items = records.filter(function (r) {
+      if (q) return matchRecord(r, q);
+      return monthOf(r.date) === state.month;
+    });
     items.sort(function (a, b) {
       if (a.date !== b.date) return a.date < b.date ? 1 : -1;
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
-    $('count').textContent = items.length + ' 笔';
+    $('count').textContent = q ? items.length + ' 条结果' : items.length + ' 笔';
     if (!items.length) {
-      $('list').innerHTML = '<div class="empty">' +
-        '<div class="empty-icon" aria-hidden="true">📖</div>' +
-        '<p>这个月还没有记录</p>' +
-        '<small>在上面记一笔，明细就会出现在这里</small></div>';
+      $('list').innerHTML = q
+        ? '<div class="empty">' +
+          '<div class="empty-icon" aria-hidden="true">🔍</div>' +
+          '<p>没有匹配的记录</p>' +
+          '<small>换个关键词，或直接搜金额、月份</small></div>'
+        : '<div class="empty">' +
+          '<div class="empty-icon" aria-hidden="true">📖</div>' +
+          '<p>这个月还没有记录</p>' +
+          '<small>在上面记一笔，明细就会出现在这里</small></div>';
       return;
     }
     var groups = [];
@@ -869,7 +975,8 @@
       var sub = [];
       if (grp.expense > 0) sub.push('支出 ' + fmtPlain(grp.expense));
       if (grp.income > 0) sub.push('收入 ' + fmtPlain(grp.income));
-      html += '<div class="day-head"><strong>' + p[1] + '月' + p[2] + '日 ' + WEEK[wd] + '</strong><span>' + sub.join(' · ') + '</span></div>';
+      var yPrefix = p[0] !== new Date().getFullYear() ? p[0] + '年' : '';
+      html += '<div class="day-head"><strong>' + yPrefix + p[1] + '月' + p[2] + '日 ' + WEEK[wd] + '</strong><span>' + sub.join(' · ') + '</span></div>';
       for (var j = 0; j < grp.items.length; j++) {
         var it = grp.items[j];
         var c = catOf(it.type, it.category);
@@ -1299,6 +1406,52 @@
     state.editingId = null;
   }
 
+  var picker = { year: 0 };
+  var MIN_YEAR = 2000, MAX_YEAR = 2100;
+
+  function renderMonthGrid() {
+    var has = {};
+    for (var i = 0; i < records.length; i++) has[monthOf(records[i].date)] = true;
+    var html = '';
+    for (var m = 1; m <= 12; m++) {
+      var key = picker.year + '-' + pad(m);
+      var on = key === state.month;
+      html += '<button type="button" class="month-cell' + (on ? ' active' : '') +
+        '" data-month="' + key + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span>' + m + '月</span>' +
+        '<i class="mdot' + (has[key] ? '' : ' off') + '" aria-hidden="true"></i></button>';
+    }
+    $('monthGrid').innerHTML = html;
+    $('yearLabel').textContent = picker.year + '年';
+  }
+  function openMonthPicker() {
+    picker.year = Number(String(state.month).slice(0, 4)) || new Date().getFullYear();
+    renderMonthGrid();
+    $('monthSheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+    $('monthBtn').setAttribute('aria-expanded', 'true');
+    $('monthSheetClose').focus();
+  }
+  function closeMonthPicker() {
+    if ($('monthSheet').hidden) return;
+    $('monthSheet').hidden = true;
+    document.body.style.overflow = '';
+    $('monthBtn').setAttribute('aria-expanded', 'false');
+    $('monthBtn').focus();
+  }
+  function setSearchOpen(open) {
+    $('searchRow').hidden = !open;
+    $('searchToggle').classList.toggle('active', open);
+    $('searchToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      $('searchInput').focus();
+      return;
+    }
+    $('searchInput').value = '';
+    $('searchInput').blur();
+    if (state.query) { state.query = ''; renderList(); }
+  }
+
   function submitEntry() {
     var amount = parseAmount($('amount').value);
     if (amount == null) { toast('请输入大于 0 的金额'); $('amount').focus(); return false; }
@@ -1360,6 +1513,45 @@
       editState.category = CATS[type][0].id;
       renderEditTypeButtons();
       renderEditChips();
+    });
+
+    $('monthBtn').addEventListener('click', openMonthPicker);
+    $('monthSheetClose').addEventListener('click', closeMonthPicker);
+    $('monthSheet').addEventListener('click', function (e) { if (e.target === $('monthSheet')) closeMonthPicker(); });
+    $('yearPrev').addEventListener('click', function () {
+      if (picker.year > MIN_YEAR) { picker.year--; renderMonthGrid(); }
+    });
+    $('yearNext').addEventListener('click', function () {
+      if (picker.year < MAX_YEAR) { picker.year++; renderMonthGrid(); }
+    });
+    $('monthGrid').addEventListener('click', function (e) {
+      var cell = e.target.closest('.month-cell');
+      if (!cell) return;
+      state.month = cell.getAttribute('data-month');
+      if (state.query) setSearchOpen(false);
+      closeMonthPicker();
+      renderAll();
+    });
+    $('monthThis').addEventListener('click', function () {
+      state.month = currentMonth();
+      if (state.query) setSearchOpen(false);
+      closeMonthPicker();
+      renderAll();
+    });
+
+    $('searchToggle').addEventListener('click', function () {
+      setSearchOpen($('searchRow').hidden);
+    });
+    $('searchInput').addEventListener('input', function () {
+      state.query = this.value.trim();
+      renderList();
+    });
+    $('searchInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.stopPropagation(); setSearchOpen(false); }
+    });
+    $('searchCancel').addEventListener('click', function () { setSearchOpen(false); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('monthSheet').hidden) closeMonthPicker();
     });
 
     $('prevMonth').addEventListener('click', function () {
