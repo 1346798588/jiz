@@ -355,6 +355,11 @@
     transition:transform .14s ease,background .14s ease;
   }
   .actions button:active{transform:scale(.985)}
+  .actions button.wide{
+    grid-column:1 / -1;height:46px;
+    background:var(--brand-soft);border-color:transparent;color:var(--brand-ink);font-weight:700;
+    box-shadow:inset 0 0 0 1px rgba(91,91,240,.28);
+  }
   .actions .danger{color:var(--danger);background:var(--danger-soft);border-color:transparent}
 
   .footnote{font-size:11px;color:var(--faint);line-height:1.7;margin:16px 8px 0;text-align:center}
@@ -515,6 +520,7 @@
     <summary>数据管理 · 导出 / 备份</summary>
     <div class="body">
       <div class="actions">
+        <button type="button" id="exportXlsx" class="wide">导出 Excel（.xlsx，可直接发送）</button>
         <button type="button" id="exportCsv">导出 CSV</button>
         <button type="button" id="exportJson">备份 JSON</button>
         <button type="button" id="importJsonBtn">导入备份</button>
@@ -911,6 +917,269 @@
     toast('备份已生成');
   }
 
+  /* ---------------- Excel 导出（内置极简 XLSX 写入器，零依赖） ---------------- */
+  var CRC_TABLE = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    var c = -1;
+    for (var i = 0; i < bytes.length; i++) c = (c >>> 8) ^ CRC_TABLE[(c ^ bytes[i]) & 0xFF];
+    return (c ^ -1) >>> 0;
+  }
+  function utf8(s) { return new TextEncoder().encode(s); }
+
+  /* 把若干文件打成不压缩的 zip（xlsx 就是 zip + xml） */
+  function zipStore(files) {
+    var parts = [], central = [], offset = 0;
+    var d = new Date();
+    var dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    var dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    for (var i = 0; i < files.length; i++) {
+      var name = utf8(files[i].name);
+      var data = files[i].data;
+      var crc = crc32(data);
+
+      var lh = new Uint8Array(30 + name.length);
+      var lv = new DataView(lh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint16(10, dosTime, true);
+      lv.setUint16(12, dosDate, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, name.length, true);
+      lv.setUint16(28, 0, true);
+      lh.set(name, 30);
+
+      var ch = new Uint8Array(46 + name.length);
+      var cv = new DataView(ch.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, dosTime, true);
+      cv.setUint16(14, dosDate, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, name.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+      ch.set(name, 46);
+
+      parts.push(lh, data);
+      central.push(ch);
+      offset += lh.length + data.length;
+    }
+    var cdSize = 0;
+    for (var j = 0; j < central.length; j++) cdSize += central[j].length;
+    var eocd = new Uint8Array(22);
+    var ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob(parts.concat(central, [eocd]), {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+  }
+
+  function xesc(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+  }
+  function colName(i) { return String.fromCharCode(65 + i); }
+  /* 文本单元格 */
+  function cText(ref, style, text) {
+    return '<c r="' + ref + '" s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' +
+      xesc(text) + '</t></is></c>';
+  }
+  /* 数字 / 日期单元格 */
+  function cNum(ref, style, val) {
+    return '<c r="' + ref + '" s="' + style + '"><v>' + val + '</v></c>';
+  }
+  /* Excel 序列日期（1900 起算） */
+  function excelSerial(dateStr) {
+    var p = dateStr.split('-').map(Number);
+    return Math.round((Date.UTC(p[0], p[1] - 1, p[2]) - Date.UTC(1899, 11, 30)) / 86400000);
+  }
+
+  var XLSX_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+
+  var XLSX_STYLES = XLSX_HEAD +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>' +
+    '<fonts count="3">' +
+    '<font><sz val="11"/><color rgb="FF0D1526"/><name val="Calibri"/><family val="2"/></font>' +
+    '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>' +
+    '<font><b/><sz val="11"/><color rgb="FF0D1526"/><name val="Calibri"/><family val="2"/></font>' +
+    '</fonts>' +
+    '<fills count="3">' +
+    '<fill><patternFill patternType="none"/></fill>' +
+    '<fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF5B5BF0"/><bgColor indexed="64"/></patternFill></fill>' +
+    '</fills>' +
+    '<borders count="2">' +
+    '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+    '<border><left/><right/><top style="thin"><color rgb="FFD7DCE7"/></top><bottom/><diagonal/></border>' +
+    '</borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="7">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">' +
+    '<alignment horizontal="center" vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">' +
+    '<alignment vertical="center"/></xf>' +
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">' +
+    '<alignment horizontal="right" vertical="center"/></xf>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1">' +
+    '<alignment horizontal="center" vertical="center"/></xf>' +
+    '<xf numFmtId="4" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">' +
+    '<alignment horizontal="right" vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">' +
+    '<alignment vertical="center"/></xf>' +
+    '</cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    '</styleSheet>';
+
+  function xlsxSheet(headers, bodyXml, lastRow, widths, selected) {
+    var cols = '';
+    for (var i = 0; i < widths.length; i++) {
+      cols += '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + widths[i] + '" customWidth="1"/>';
+    }
+    var head = '<row r="1" ht="26" customHeight="1">';
+    for (var h = 0; h < headers.length; h++) {
+      head += cText(colName(h) + '1', 1, headers[h]);
+    }
+    head += '</row>';
+    var lastCol = colName(headers.length - 1);
+    return XLSX_HEAD +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<dimension ref="A1:' + lastCol + (lastRow || 1) + '"/>' +
+      '<sheetViews><sheetView' + (selected ? ' tabSelected="1"' : '') + ' workbookViewId="0">' +
+      '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
+      '</sheetView></sheetViews>' +
+      '<sheetFormatPr defaultRowHeight="19"/>' +
+      '<cols>' + cols + '</cols>' +
+      '<sheetData>' + head + bodyXml + '</sheetData>' +
+      (lastRow > 1 ? '<autoFilter ref="A1:' + lastCol + lastRow + '"/>' : '') +
+      '</worksheet>';
+  }
+
+  function exportXlsx() {
+    if (!records.length) { toast('还没有数据可以导出'); return; }
+
+    var sorted = records.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+
+    // 工作表 1：明细（支出记负数，整列求和即为结余）
+    var detail = '';
+    for (var i = 0; i < sorted.length; i++) {
+      var r = sorted[i];
+      var rn = i + 2;
+      var signed = r.type === 'expense' ? -r.amount : r.amount;
+      detail += '<row r="' + rn + '">' +
+        cNum('A' + rn, 4, excelSerial(r.date)) +
+        cText('B' + rn, 2, r.type === 'expense' ? '支出' : '收入') +
+        cText('C' + rn, 2, catOf(r.type, r.category).name) +
+        cNum('D' + rn, 3, signed.toFixed(2)) +
+        cText('E' + rn, 2, r.note || '') +
+        '</row>';
+    }
+    var sheet1 = xlsxSheet(['日期', '类型', '分类', '金额', '备注'], detail, sorted.length + 1,
+      [12, 8, 11, 14, 38], true);
+
+    // 工作表 2：月度汇总
+    var monthMap = {}, keys = [];
+    for (var m = 0; m < records.length; m++) {
+      var k = monthOf(records[m].date);
+      if (!monthMap[k]) { monthMap[k] = true; keys.push(k); }
+    }
+    keys.sort().reverse();
+    var sum = '', totalIn = 0, totalOut = 0;
+    for (var n = 0; n < keys.length; n++) {
+      var s = summary(keys[n]);
+      totalIn += s.income;
+      totalOut += s.expense;
+      var sr = n + 2;
+      sum += '<row r="' + sr + '">' +
+        cText('A' + sr, 2, monthText(keys[n])) +
+        cNum('B' + sr, 3, s.income.toFixed(2)) +
+        cNum('C' + sr, 3, s.expense.toFixed(2)) +
+        cNum('D' + sr, 3, s.balance.toFixed(2)) +
+        '</row>';
+    }
+    var tr = keys.length + 2;
+    sum += '<row r="' + tr + '">' +
+      cText('A' + tr, 6, '合计') +
+      cNum('B' + tr, 5, totalIn.toFixed(2)) +
+      cNum('C' + tr, 5, totalOut.toFixed(2)) +
+      cNum('D' + tr, 5, (totalIn - totalOut).toFixed(2)) +
+      '</row>';
+    var sheet2 = xlsxSheet(['月份', '收入', '支出', '结余'], sum, tr, [14, 14, 14, 14], false);
+
+    var ct = XLSX_HEAD +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '</Types>';
+
+    var rels = XLSX_HEAD +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+      '</Relationships>';
+
+    var wb = XLSX_HEAD +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets>' +
+      '<sheet name="明细" sheetId="1" r:id="rId1"/>' +
+      '<sheet name="月度汇总" sheetId="2" r:id="rId2"/>' +
+      '</sheets></workbook>';
+
+    var wbRels = XLSX_HEAD +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>';
+
+    download(zipStore([
+      { name: '[Content_Types].xml', data: utf8(ct) },
+      { name: '_rels/.rels', data: utf8(rels) },
+      { name: 'xl/workbook.xml', data: utf8(wb) },
+      { name: 'xl/_rels/workbook.xml.rels', data: utf8(wbRels) },
+      { name: 'xl/styles.xml', data: utf8(XLSX_STYLES) },
+      { name: 'xl/worksheets/sheet1.xml', data: utf8(sheet1) },
+      { name: 'xl/worksheets/sheet2.xml', data: utf8(sheet2) }
+    ]), '小账本-' + todayStr() + '.xlsx');
+    toast('已生成 Excel（' + records.length + ' 笔）');
+  }
+
   function importJson(file) {
     readFile(file).then(function (text) {
       var data = JSON.parse(text);
@@ -1053,6 +1322,7 @@
     });
 
     $('exportCsv').addEventListener('click', exportCsv);
+    $('exportXlsx').addEventListener('click', exportXlsx);
     $('exportJson').addEventListener('click', exportJson);
     $('importJsonBtn').addEventListener('click', function () { $('importFile').click(); });
     $('importFile').addEventListener('change', function (e) {
