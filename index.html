@@ -235,6 +235,20 @@
   }
   .amount-field input::placeholder{color:var(--faint);font-weight:600;opacity:.65}
 
+  /* 快速日期 */
+  .quick-dates{display:flex;gap:6px;margin-top:10px}
+  .quick-dates button{
+    height:30px;padding:0 14px;border-radius:999px;
+    background:var(--surface-2);border:1px solid transparent;
+    font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;
+    transition:background .14s ease,color .14s ease,box-shadow .14s ease,transform .12s ease;
+  }
+  .quick-dates button:active{transform:scale(.96)}
+  .quick-dates button.active{
+    background:var(--brand-soft);color:var(--brand-ink);
+    box-shadow:inset 0 0 0 1.5px rgba(91,91,240,.35);
+  }
+
   /* 字段 */
   .field-row{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;margin-top:12px}
   .field{display:block;min-width:0}
@@ -494,10 +508,17 @@
       <input id="amount" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="金额">
     </div>
 
+    <div class="quick-dates" id="quickDates" role="group" aria-label="快速选择日期">
+      <button type="button" data-day="0">今天</button>
+      <button type="button" data-day="1">昨天</button>
+      <button type="button" data-day="2">前天</button>
+    </div>
+
     <div class="field-row">
       <label class="field"><span>日期</span><input id="date" type="date"></label>
-      <label class="field"><span>备注（可选）</span><input id="note" type="text" maxlength="40" placeholder="午饭、打车…" autocomplete="off"></label>
+      <label class="field"><span>备注（可选）</span><input id="note" type="text" maxlength="40" placeholder="午饭、打车…" autocomplete="off" list="noteList"></label>
     </div>
+    <datalist id="noteList"></datalist>
 
     <p class="label">分类</p>
     <div class="chips" id="categories"></div>
@@ -566,6 +587,7 @@
 
   var KEY = 'dsh.ledger.records.v1';
   var TIP_KEY = 'dsh.ledger.tip.v1';
+  var PREF_KEY = 'dsh.ledger.pref.v1';
 
   var CATS = {
     expense: [
@@ -593,6 +615,7 @@
   var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   var state = { month: '', type: 'expense', category: 'food', editingId: null };
   var editState = { type: 'expense', category: 'food' };
+  var prefs = { type: 'expense', expense: '', income: '' };
   var records = [];
   var toastTimer = null;
 
@@ -613,6 +636,32 @@
     var list = CATS[type] || [];
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
     return { id: id || 'other', name: '其他', emoji: '📦', color: '#94a3b8' };
+  }
+  function catExists(type, id) {
+    var list = CATS[type] || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return true;
+    return false;
+  }
+  function loadPrefs() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(PREF_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return;
+      if (catExists('expense', raw.expense)) prefs.expense = raw.expense;
+      if (catExists('income', raw.income)) prefs.income = raw.income;
+      if (raw.type === 'income' || raw.type === 'expense') prefs.type = raw.type;
+    } catch (e) {}
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREF_KEY, JSON.stringify({
+        type: state.type, expense: prefs.expense, income: prefs.income
+      }));
+    } catch (e) {}
+  }
+  function dateOffset(days) {
+    var d = new Date();
+    d.setDate(d.getDate() - days);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   }
   function fmt(n) {
     var v = Number(n) || 0;
@@ -737,8 +786,35 @@
   function renderMainChips() {
     renderChips($('categories'), state.type, state.category, function (id) {
       state.category = id;
+      prefs[state.type] = id;
+      savePrefs();
       renderMainChips();
     });
+  }
+  function renderQuickDates() {
+    var targets = [todayStr(), dateOffset(1), dateOffset(2)];
+    var cur = $('date').value;
+    var btns = document.querySelectorAll('#quickDates button');
+    for (var i = 0; i < btns.length; i++) {
+      var on = cur === targets[Number(btns[i].getAttribute('data-day'))];
+      btns[i].classList.toggle('active', on);
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+  function buildNoteList() {
+    var freq = Object.create(null);
+    var order = [];
+    for (var i = 0; i < records.length; i++) {
+      var n = records[i].note;
+      if (!n) continue;
+      if (freq[n] === undefined) { freq[n] = 0; order.push(n); }
+      freq[n]++;
+    }
+    order.sort(function (a, b) { return freq[b] - freq[a]; });
+    var limit = Math.min(order.length, 40);
+    var html = '';
+    for (var j = 0; j < limit; j++) html += '<option value="' + esc(order[j]) + '"></option>';
+    $('noteList').innerHTML = html;
   }
   function renderEditChips() {
     renderChips($('editCategories'), editState.type, editState.category, function (id) {
@@ -864,6 +940,8 @@
     $('todayLabel').textContent = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WEEK[d.getDay()];
     renderList();
     renderInsights();
+    renderQuickDates();
+    buildNoteList();
   }
 
   function toast(msg) {
@@ -1221,8 +1299,27 @@
     state.editingId = null;
   }
 
+  function submitEntry() {
+    var amount = parseAmount($('amount').value);
+    if (amount == null) { toast('请输入大于 0 的金额'); $('amount').focus(); return false; }
+    var date = $('date').value || todayStr();
+    if (!validDate(date)) { toast('请选择正确的日期'); return false; }
+    addRecord({ type: state.type, amount: amount, date: date, category: state.category, note: $('note').value });
+    if (monthOf(date) !== state.month) { state.month = monthOf(date); renderAll(); }
+    $('amount').value = '';
+    $('note').value = '';
+    if (!$('date').value) $('date').value = date;
+    renderQuickDates();
+    $('amount').focus();
+    toast('记好了');
+    return true;
+  }
+
   function init() {
     records = load();
+    loadPrefs();
+    state.type = prefs.type;
+    state.category = prefs[state.type] || CATS[state.type][0].id;
     state.month = currentMonth();
     $('date').value = todayStr();
     renderMainChips();
@@ -1235,7 +1332,9 @@
       var type = btn.getAttribute('data-type');
       if (type !== 'expense' && type !== 'income') return;
       state.type = type;
-      state.category = CATS[type][0].id;
+      state.category = prefs[type] || CATS[type][0].id;
+      prefs[type] = state.category;
+      savePrefs();
       renderTypeButtons();
       renderMainChips();
     });
@@ -1276,18 +1375,25 @@
       renderAll();
     });
 
-    $('submitBtn').addEventListener('click', function () {
-      var amount = parseAmount($('amount').value);
-      if (amount == null) { toast('请输入大于 0 的金额'); $('amount').focus(); return; }
-      var date = $('date').value || todayStr();
-      if (!validDate(date)) { toast('请选择正确的日期'); return; }
-      addRecord({ type: state.type, amount: amount, date: date, category: state.category, note: $('note').value });
-      if (monthOf(date) !== state.month) { state.month = monthOf(date); renderAll(); }
-      $('amount').value = '';
-      $('note').value = '';
-      $('amount').blur();
-      toast('记好了');
+    $('submitBtn').addEventListener('click', submitEntry);
+
+    ['amount', 'note'].forEach(function (id) {
+      $(id).addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        submitEntry();
+      });
     });
+
+    $('quickDates').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-day]');
+      if (!btn) return;
+      $('date').value = dateOffset(Number(btn.getAttribute('data-day')));
+      renderQuickDates();
+      $('amount').focus();
+    });
+    $('date').addEventListener('change', renderQuickDates);
+    $('date').addEventListener('input', renderQuickDates);
 
     $('list').addEventListener('click', function (e) {
       var item = e.target.closest('.item');
