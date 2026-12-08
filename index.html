@@ -352,6 +352,35 @@
   }
   .insights-empty{font-size:12px;color:var(--faint);padding:10px 2px 4px}
 
+  /* ---------- 近 6 个月趋势 ---------- */
+  .trend{margin-top:14px}
+  .trend .card-head{margin-bottom:14px}
+  .trend-chart{position:relative}
+  .t-cols{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+  .t-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:127px}
+  .t-val{
+    height:14px;margin-bottom:4px;font-size:10.5px;font-weight:600;color:var(--muted);
+    font-variant-numeric:tabular-nums;white-space:nowrap;
+  }
+  .t-bar{height:88px;width:100%;display:flex;align-items:flex-end;justify-content:center}
+  .t-bar i{
+    display:block;width:100%;max-width:26px;border-radius:6px 6px 3px 3px;
+    background:rgba(91,91,240,.18);
+    transition:height .45s cubic-bezier(.2,.9,.3,1);
+  }
+  .t-mon{height:16px;margin-top:5px;font-size:11px;line-height:16px;color:var(--muted)}
+  .t-col.on .t-bar i{background:linear-gradient(180deg,#8b5cf6,#5b5bf0)}
+  .t-col.on .t-val,.t-col.on .t-mon{color:var(--brand-ink);font-weight:700}
+  .t-line{
+    position:absolute;left:0;right:0;height:0;pointer-events:none;
+    border-top:1px dashed var(--line-strong);
+    bottom:calc(21px + var(--avg,0) * 88px);
+  }
+  .trend-sub{
+    margin:13px 0 0;font-size:11.5px;color:var(--muted);
+    font-variant-numeric:tabular-nums;
+  }
+
   /* ---------- 数据管理 ---------- */
   .data-card{margin-top:14px;padding:0;overflow:hidden}
   .data-card > summary{
@@ -481,6 +510,8 @@
     .field input::placeholder{color:#6f7b8e}
     .hero{box-shadow:0 18px 40px -22px rgba(74,67,230,.9), inset 0 1px 0 rgba(255,255,255,.14)}
     .item-icon{box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+    .t-bar i{background:rgba(124,124,255,.24)}
+    .t-col.on .t-bar i{background:linear-gradient(180deg,#a98bfa,#7c7cff)}
     .count-pill,.today{box-shadow:none}
   }
 
@@ -600,6 +631,18 @@
     <button type="button" class="search-cancel" id="searchCancel">取消</button>
   </div>
   <div class="list" id="list"></div>
+
+  <section class="card trend" id="trendCard" aria-label="近六个月支出趋势">
+    <div class="card-head">
+      <h2>近 6 个月支出</h2>
+      <span class="hint" id="trendAvg">均值 —</span>
+    </div>
+    <div class="trend-chart" id="trendChart">
+      <div class="t-line" id="trendLine"></div>
+      <div class="t-cols" id="trendBars"></div>
+    </div>
+    <p class="trend-sub" id="trendSub">&nbsp;</p>
+  </section>
 
   <section class="card insights" id="insightsCard" aria-label="支出分类统计">
     <div class="card-head"><h2>支出分类</h2><span class="hint" id="insightsTotal">¥0.00</span></div>
@@ -938,6 +981,7 @@
   function renderList() {
     var q = state.query;
     $('insightsCard').hidden = !!q;
+    $('trendCard').hidden = !!q;
     var items = records.filter(function (r) {
       if (q) return matchRecord(r, q);
       return monthOf(r.date) === state.month;
@@ -989,6 +1033,79 @@
       }
     }
     $('list').innerHTML = html;
+  }
+
+  function compactAmount(n) {
+    if (n >= 10000) {
+      var w = n / 10000;
+      return (w >= 10 ? Math.round(w) : w.toFixed(1)) + '万';
+    }
+    return Math.round(n).toLocaleString('zh-CN');
+  }
+
+  function renderTrend() {
+    var months = [];
+    for (var i = 5; i >= 0; i--) months.push(shiftMonth(state.month, -i));
+
+    var sums = {};
+    for (var j = 0; j < records.length; j++) {
+      if (records[j].type !== 'expense') continue;
+      var m = monthOf(records[j].date);
+      sums[m] = (sums[m] || 0) + records[j].amount;
+    }
+    var vals = [];
+    var total = 0;
+    for (var k = 0; k < months.length; k++) {
+      vals.push(sums[months[k]] || 0);
+      total += vals[k];
+    }
+
+    $('trendAvg').textContent = total > 0 ? '均值 ' + fmt(total / 6) : '均值 —';
+    if (total === 0) {
+      $('trendChart').hidden = true;
+      $('trendSub').textContent = '这 6 个月还没有支出记录，记几笔就能看出趋势。';
+      return;
+    }
+    $('trendChart').hidden = false;
+
+    var max = Math.max.apply(null, vals) || 1;
+    $('trendLine').style.setProperty('--avg', String(Math.min(1, (total / 6) / max)));
+
+    var html = '';
+    for (var n = 0; n < months.length; n++) {
+      var v = vals[n];
+      var h = v > 0 ? Math.max(3, Math.round(v / max * 100)) : 0;
+      var on = months[n] === state.month;
+      var y = Number(months[n].slice(0, 4));
+      var mm = Number(months[n].slice(5, 7));
+      html += '<button type="button" class="t-col' + (on ? ' on' : '') + '" data-month="' + months[n] + '"' +
+        (on ? ' aria-current="true"' : '') +
+        ' aria-label="' + y + '年' + mm + '月支出 ' + (v > 0 ? fmt(v) : '0.00') + '">' +
+        '<span class="t-val">' + (v > 0 ? compactAmount(v) : '') + '</span>' +
+        '<span class="t-bar"><i style="height:' + h + '%"></i></span>' +
+        '<span class="t-mon">' + mm + '月</span></button>';
+    }
+    $('trendBars').innerHTML = html;
+
+    var cur = vals[5];
+    var prev = vals[4];
+    var word = state.month === currentMonth() ? '本月' : '该月';
+    var sub;
+    if (prev > 0) {
+      var diff = cur - prev;
+      if (Math.abs(diff) < 0.005) {
+        sub = word + '支出与上月持平';
+      } else {
+        var pct = Math.round(diff / prev * 100);
+        sub = word + '比上月' + (diff > 0 ? '多花 ' : '少花 ') + fmt(Math.abs(diff)) +
+          '（' + (diff > 0 ? '+' : '') + pct + '%）';
+      }
+    } else if (cur > 0) {
+      sub = word + '支出 ' + fmt(cur) + '，上月没有支出';
+    } else {
+      sub = word + '还没有支出记录';
+    }
+    $('trendSub').textContent = sub;
   }
 
   function renderInsights() {
@@ -1046,6 +1163,7 @@
     var d = new Date();
     $('todayLabel').textContent = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WEEK[d.getDay()];
     renderList();
+    renderTrend();
     renderInsights();
     renderQuickDates();
     buildNoteList();
@@ -1586,6 +1704,19 @@
     });
     $('date').addEventListener('change', renderQuickDates);
     $('date').addEventListener('input', renderQuickDates);
+
+    $('trendBars').addEventListener('click', function (e) {
+      var col = e.target.closest('.t-col');
+      if (!col) return;
+      var m = col.getAttribute('data-month');
+      if (!m) return;
+      if (m !== state.month) {
+        state.month = m;
+        if (state.query) setSearchOpen(false);
+        renderAll();
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
 
     $('list').addEventListener('click', function (e) {
       var item = e.target.closest('.item');
